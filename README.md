@@ -68,6 +68,7 @@ These are environment notes, not yet a guaranteed compatibility matrix. Supporte
 
 - [Installation and development setup](docs/en/installation.md)
 - [User guide](docs/en/user-guide.md)
+- [Proxy selection and scoring](docs/en/selection-and-scoring.md)
 - [Architecture](docs/en/architecture.md)
 - [Configuration](docs/en/configuration.md)
 - [Troubleshooting](docs/en/troubleshooting.md)

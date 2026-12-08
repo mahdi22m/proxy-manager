@@ -66,6 +66,7 @@ connection = sqlite3.connect(
 
 - [نصب و آماده‌سازی محیط توسعه](docs/fa/installation.md)
 - [راهنمای کاربری](docs/fa/user-guide.md)
+- [انتخاب پروکسی و سیستم امتیازدهی](docs/fa/selection-and-scoring.md)
 - [معماری](docs/fa/architecture.md)
 - [تنظیمات](docs/fa/configuration.md)
 - [عیب‌یابی](docs/fa/troubleshooting.md)

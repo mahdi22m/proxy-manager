@@ -1,20 +1,42 @@
 # Installation and development setup
 
-> This guide is intentionally conservative. The repository's packaging metadata and supported installation procedure must be checked before publishing copy-paste installation commands.
+This guide covers installing Ubuntu Proxy Manager for normal use or development.
 
-## Prerequisites
+## Requirements
 
-The maintainer's recent development environment:
-- Ubuntu 26.04.1 LTS
-- Python 3.14.4
-- `venv`
-- pytest 9.2.0
+- Ubuntu or another Linux environment with Python 3.11 or newer.
+- Git.
+- Python virtual environment support (`venv`).
 
-These versions are observations, not a formal support promise.
+The project declares `requires-python = ">=3.11"` in `pyproject.toml`. This is the minimum declared Python version, not a guarantee that every Python or Linux distribution combination has been tested.
 
-## Create a virtual environment
+## Install system prerequisites
 
-From the repository root:
+On Ubuntu:
+
+```bash
+sudo apt update
+sudo apt install -y git python3 python3-venv
+```
+
+Check your Python version:
+
+```bash
+python3 --version
+```
+
+## Get the source code
+
+Clone the repository:
+
+```bash
+git clone https://github.com/mahdi22m/proxy-manager.git
+cd proxy-manager
+```
+
+## Create and activate a virtual environment
+
+Run these commands from the repository root:
 
 ```bash
 python3 -m venv .venv
@@ -22,33 +44,74 @@ source .venv/bin/activate
 python -m pip install --upgrade pip
 ```
 
-Install the project and development dependencies from the repository root:
+Activate the virtual environment again whenever you open a new terminal session for this project:
+
+```bash
+cd ~/proxy-manager
+source .venv/bin/activate
+```
+
+## Install for normal use
+
+Install the project and its runtime dependencies:
+
+```bash
+python -m pip install .
+```
+
+Verify the command-line entry point:
+
+```bash
+command -v proxy-manager
+proxy-manager --help
+```
+
+## Install for development
+
+If you plan to modify the source code or run the test suite, install the project in editable mode with its development dependencies:
 
 ```bash
 python -m pip install -e ".[dev]"
 ```
 
-The `pyproject.toml` file declares the setuptools build backend, runtime dependencies, optional development dependencies, and the `proxy-manager` command-line entry point. Editable installation is intended for development.
-
-## Verify the environment
+Verify the development environment:
 
 ```bash
 python --version
 python -m pytest --version
+proxy-manager --help
 ```
 
-Run the test suite using the project's documented test dependencies and configuration:
+Run the complete test suite from the repository root:
 
 ```bash
-pytest -q
+python -m pytest -q
 ```
 
-## Packaging checklist before release
+## Leave the virtual environment
 
-- [ ] Confirm `pyproject.toml` build backend and package metadata.
-- [ ] Test the declared Python 3.11+ requirement across supported Python versions.
-- [ ] Declare runtime and optional dependencies.
-- [ ] Verify a clean install in a fresh virtual environment.
-- [ ] Verify the `proxy-manager` console entry point.
-- [ ] Document OS-specific dependencies, if any.
-- [ ] Add CI for the supported Python versions.
+When you are finished:
+
+```bash
+deactivate
+```
+
+This only exits the Python virtual environment. It does not uninstall the project.
+
+## Uninstall
+
+With the project's virtual environment activated:
+
+```bash
+python -m pip uninstall ubuntu-proxy-manager
+```
+
+You can remove the virtual environment separately if you no longer need it. This does not remove the source repository.
+
+## Notes
+
+- The `proxy-manager` command is installed by the project console entry point.
+- Runtime dependencies are declared in `pyproject.toml`; development dependencies are provided by the `dev` optional dependency group.
+- The SQLite database and other runtime data are local project data. Back up anything you need before manually changing or removing project data.
+- Installing the application does not enable a system-wide proxy, TUN mode, firewall rules, or routing changes.
+- Only test proxy endpoints and destinations you are authorized to use.
