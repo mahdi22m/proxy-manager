@@ -46,6 +46,25 @@ class _BufferedReader:
         del self.buffer[:size]
         return result
 
+    def read_to_eof(self, limit):
+        result = bytearray(self.buffer)
+        self.buffer.clear()
+
+        if len(result) > limit:
+            raise ValueError("HTTP response body is too large")
+
+        while True:
+            remaining = limit + 1 - len(result)
+            chunk = self.stream.recv(min(4096, remaining))
+
+            if not chunk:
+                return bytes(result)
+
+            result.extend(chunk)
+
+            if len(result) > limit:
+                raise ValueError("HTTP response body is too large")
+
 
 class ExitIPProbe:
     """
@@ -105,8 +124,7 @@ class ExitIPProbe:
                 )
 
                 reader = _BufferedReader(secure_stream)
-                content_length = self._read_response(reader)
-                body = reader.read_exact(content_length)
+                body = self._read_response(reader)
 
                 try:
                     return body.decode("ascii").strip()
@@ -213,15 +231,22 @@ class ExitIPProbe:
 
             headers[key] = header_value
 
-        if "transfer-encoding" in headers:
-            raise ValueError(
-                "HTTP Transfer-Encoding (including Chunked) is not supported"
-            )
-
+        transfer_encoding = headers.get("transfer-encoding")
         content_length = headers.get("content-length")
 
+        if transfer_encoding is not None and content_length is not None:
+            raise ValueError(
+                "HTTP Transfer-Encoding conflicts with Content-Length"
+            )
+
+        if transfer_encoding is not None:
+            if transfer_encoding.lower() != "chunked":
+                raise ValueError("Unsupported HTTP Transfer-Encoding")
+
+            return self._read_chunked_body(reader)
+
         if content_length is None:
-            raise ValueError("Missing HTTP Content-Length")
+            return reader.read_to_eof(self.MAX_BODY_SIZE)
 
         if not content_length.isascii() or not content_length.isdigit():
             raise ValueError("Invalid HTTP Content-Length")
@@ -231,5 +256,94 @@ class ExitIPProbe:
         if content_length > self.MAX_BODY_SIZE:
             raise ValueError("Exit IP response body is too large")
 
-        return content_length
+        body = reader.read_exact(content_length)
+
+        if reader.buffer:
+            raise ValueError("Unexpected trailing HTTP response data")
+
+        return body
+
+    def _read_chunked_body(self, reader):
+        try:
+            return self._read_chunked_body_inner(reader)
+        except ConnectionResetError as exc:
+            raise ValueError(
+                "Incomplete Chunked HTTP response"
+            ) from exc
+
+    def _read_chunked_body_inner(self, reader):
+        body = bytearray()
+        framing_size = 0
+
+        while True:
+            line = reader.read_line(self.MAX_HEADER_SIZE)
+            framing_size += len(line)
+
+            if framing_size > self.MAX_HEADER_SIZE:
+                raise ValueError("HTTP chunk framing is too large")
+
+            if not line.endswith(b"\r\n"):
+                raise ValueError("Malformed HTTP chunk size")
+
+            size_token = line[:-2].split(b";", 1)[0]
+
+            if not size_token or any(
+                byte not in b"0123456789abcdefABCDEF"
+                for byte in size_token
+            ):
+                raise ValueError("Invalid HTTP chunk size")
+
+            chunk_size = int(size_token, 16)
+
+            if chunk_size > self.MAX_BODY_SIZE - len(body):
+                raise ValueError("Exit IP response body is too large")
+
+            if chunk_size == 0:
+                break
+
+            body.extend(reader.read_exact(chunk_size))
+
+            if reader.read_exact(2) != b"\r\n":
+                raise ValueError("Malformed HTTP chunk terminator")
+
+        while True:
+            line = reader.read_line(self.MAX_HEADER_SIZE)
+            framing_size += len(line)
+
+            if framing_size > self.MAX_HEADER_SIZE:
+                raise ValueError("HTTP chunk trailers are too large")
+
+            if line == b"\r\n":
+                break
+
+            if not line.endswith(b"\r\n") or b":" not in line:
+                raise ValueError("Malformed HTTP chunk trailer")
+
+            name, value = line[:-2].split(b":", 1)
+
+            if any(
+                (byte < 32 and byte != 9) or byte == 127
+                for byte in value
+            ):
+                raise ValueError("Invalid control character in HTTP chunk trailer")
+
+            try:
+                trailer_name = name.decode("ascii")
+            except UnicodeDecodeError as exc:
+                raise ValueError("Invalid HTTP chunk trailer") from exc
+
+            if not trailer_name or any(
+                char not in
+                "!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+                for char in trailer_name
+            ):
+                raise ValueError("Invalid HTTP chunk trailer")
+
+            if trailer_name.lower() in ("content-length", "transfer-encoding"):
+                raise ValueError("Forbidden HTTP chunk trailer")
+
+        if reader.buffer:
+            raise ValueError("Unexpected trailing HTTP response data")
+
+        return bytes(body)
 

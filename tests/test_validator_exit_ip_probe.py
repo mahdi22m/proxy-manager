@@ -285,7 +285,7 @@ def test_disabled_checker_does_not_invoke_transport_probe():
     assert resolver_calls == []
 
 
-def test_probe_rejects_missing_content_length():
+def test_probe_accepts_connection_close_delimited_body():
     response = (
         b"HTTP/1.1 200 OK\r\n"
         b"Content-Type: text/plain\r\n"
@@ -294,7 +294,19 @@ def test_probe_rejects_missing_content_length():
     )
     probe, _, _, _, _ = make_probe(response)
 
-    with pytest.raises(ValueError, match="Missing HTTP Content-Length"):
+    assert probe(FakeProxy()) == "8.8.8.8"
+
+
+def test_probe_rejects_oversized_connection_close_delimited_body():
+    response = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Type: text/plain\r\n"
+        b"\r\n"
+        + b"x" * 129
+    )
+    probe, _, _, _, _ = make_probe(response)
+
+    with pytest.raises(ValueError, match="too large"):
         probe(FakeProxy())
 
 
@@ -334,4 +346,127 @@ def test_probe_rejects_non_numeric_content_length():
     probe, _, _, _, _ = make_probe(response)
 
     with pytest.raises(ValueError, match="Invalid HTTP Content-Length"):
+        probe(FakeProxy())
+
+
+def test_probe_accepts_chunked_response_with_trailer():
+    response = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Transfer-Encoding: chunked\r\n"
+        b"\r\n"
+        b"4\r\n"
+        b"8.8.\r\n"
+        b"3;ext=value\r\n"
+        b"8.8\r\n"
+        b"0\r\n"
+        b"X-Checksum: test\r\n"
+        b"\r\n"
+    )
+    probe, _, _, _, _ = make_probe(response)
+
+    assert probe(FakeProxy()) == "8.8.8.8"
+
+
+def test_probe_rejects_malformed_chunk_size():
+    response = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Transfer-Encoding: chunked\r\n"
+        b"\r\n"
+        b"not-hex\r\n"
+    )
+    probe, _, _, _, _ = make_probe(response)
+
+    with pytest.raises(ValueError, match="chunk size"):
+        probe(FakeProxy())
+
+
+def test_probe_rejects_malformed_chunk_terminator():
+    response = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Transfer-Encoding: chunked\r\n"
+        b"\r\n"
+        b"8\r\n"
+        b"8.8.8.8"
+        b"XX"
+        b"0\r\n\r\n"
+    )
+    probe, _, _, _, _ = make_probe(response)
+
+    with pytest.raises(ValueError, match="chunk terminator"):
+        probe(FakeProxy())
+
+
+def test_probe_rejects_oversized_chunked_body():
+    response = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Transfer-Encoding: chunked\r\n"
+        b"\r\n"
+        b"81\r\n"
+        + b"x" * 129
+        + b"\r\n0\r\n\r\n"
+    )
+    probe, _, _, _, _ = make_probe(response)
+
+    with pytest.raises(ValueError, match="too large"):
+        probe(FakeProxy())
+
+
+def test_probe_rejects_transfer_encoding_with_content_length():
+    response = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Transfer-Encoding: chunked\r\n"
+        b"Content-Length: 8\r\n"
+        b"\r\n"
+        b"8.8.8.8"
+    )
+    probe, _, _, _, _ = make_probe(response)
+
+    with pytest.raises(ValueError, match="conflicts"):
+        probe(FakeProxy())
+
+def test_probe_rejects_trailing_data_after_content_length():
+    response = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Length: 7\r\n"
+        b"\r\n"
+        b"8.8.8.8"
+        b"unexpected"
+    )
+    probe, _, _, _, _ = make_probe(response)
+
+    with pytest.raises(ValueError, match="trailing"):
+        probe(FakeProxy())
+
+
+def test_probe_rejects_trailing_data_after_chunked_body():
+    response = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Transfer-Encoding: chunked\r\n"
+        b"\r\n"
+        b"7\r\n"
+        b"8.8.8.8\r\n"
+        b"0\r\n"
+        b"\r\n"
+        b"unexpected"
+    )
+    probe, _, _, _, _ = make_probe(response)
+
+    with pytest.raises(ValueError, match="trailing"):
+        probe(FakeProxy())
+
+
+def test_probe_rejects_control_characters_in_chunk_trailer():
+    response = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Transfer-Encoding: chunked\r\n"
+        b"\r\n"
+        b"7\r\n"
+        b"8.8.8.8\r\n"
+        b"0\r\n"
+        b"X-Checksum: bad\x01value\r\n"
+        b"\r\n"
+    )
+    probe, _, _, _, _ = make_probe(response)
+
+    with pytest.raises(ValueError, match="control character"):
         probe(FakeProxy())
