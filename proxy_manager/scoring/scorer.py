@@ -14,6 +14,7 @@ class ScoringConfig:
     max_history_per_stage: int = 20
     max_latency_ms: float = 1500.0
     freshness_half_life_seconds: int = 21600
+    latency_half_life_seconds: int = 10800
     reliability_weight: float = 0.70
     latency_weight: float = 0.20
     freshness_weight: float = 0.10
@@ -42,6 +43,13 @@ class ScoringConfig:
             or self.freshness_half_life_seconds <= 0
         ):
             raise ValueError("freshness_half_life_seconds must be positive")
+
+        if (
+            isinstance(self.latency_half_life_seconds, bool)
+            or not isinstance(self.latency_half_life_seconds, int)
+            or self.latency_half_life_seconds <= 0
+        ):
+            raise ValueError("latency_half_life_seconds must be positive")
 
         weights = (
             self.reliability_weight,
@@ -220,17 +228,35 @@ class ProxyScorer:
             for stage, weight in self.STAGE_WEIGHTS.items()
         ) * 100.0
 
-        successful_latencies = [
-            item.latency_ms
-            for history in grouped.values()
-            for item in history
-            if item.status == "passed"
-            and item.success
-            and item.latency_ms is not None
-        ]
+        weighted_latencies = []
+        for history in grouped.values():
+            for item in history:
+                if (
+                    item.status != "passed"
+                    or not item.success
+                    or item.latency_ms is None
+                ):
+                    continue
 
-        if successful_latencies:
-            average_latency = sum(successful_latencies) / len(successful_latencies)
+                tested_timestamp = self._parse_timestamp(item.tested_at)
+                if tested_timestamp is None:
+                    continue
+
+                age_seconds = max(
+                    0.0,
+                    (current_time - tested_timestamp).total_seconds(),
+                )
+                weight = 0.5 ** (
+                    age_seconds / self.config.latency_half_life_seconds
+                )
+                if weight > 0.0:
+                    weighted_latencies.append((item.latency_ms, weight))
+
+        if weighted_latencies:
+            total_weight = sum(weight for _, weight in weighted_latencies)
+            average_latency = sum(
+                latency * weight for latency, weight in weighted_latencies
+            ) / total_weight
             latency_score = max(
                 0.0,
                 100.0 * (1.0 - average_latency / self.config.max_latency_ms),

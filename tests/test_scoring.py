@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -144,6 +145,65 @@ def test_latency_reduces_score():
     assert fast.score > slow.score
 
 
+def test_latency_uses_time_weighted_history():
+    old_timestamp = (NOW - timedelta(hours=3)).isoformat()
+    old_tests = [
+        replace(item, tested_at=old_timestamp)
+        for item in make_tests(latency=1400)
+    ]
+    recent_tests = [
+        replace(item, id=item.id + 5, tested_at=TIMESTAMP)
+        for item in make_tests(latency=100)
+    ]
+
+    result = ProxyScorer().score(
+        make_proxy(),
+        old_tests + recent_tests,
+        now=NOW,
+    )
+
+    # A three-hour-old sample has half the weight of a current sample.
+    assert result.average_latency_ms == pytest.approx(533.33, abs=0.01)
+    assert result.latency_score == pytest.approx(64.44, abs=0.01)
+    assert result.eligible is True
+
+
+def test_latency_ignores_successful_samples_with_invalid_timestamps():
+    invalid_timestamp_test = replace(
+        make_tests(latency=1400)[0],
+        tested_at="not-a-timestamp",
+    )
+    valid_tests = [
+        replace(item, id=item.id + 5)
+        for item in make_tests(latency=100)
+    ]
+
+    result = ProxyScorer().score(
+        make_proxy(),
+        [invalid_timestamp_test] + valid_tests,
+        now=NOW,
+    )
+
+    assert result.average_latency_ms == 100
+
+
+def test_latency_handles_underflowed_time_weights():
+    very_old_timestamp = (NOW - timedelta(days=100000)).isoformat()
+    old_tests = [
+        replace(item, tested_at=very_old_timestamp)
+        for item in make_tests(latency=1400)
+    ]
+
+    result = ProxyScorer().score(
+        make_proxy(),
+        old_tests,
+        now=NOW,
+    )
+
+    assert result.average_latency_ms is None
+    assert result.latency_score == 0.0
+
+
 def test_stale_history_reduces_freshness_and_score():
     stale_time = (NOW - timedelta(hours=24)).isoformat()
     proxy = make_proxy(last_tested_at=stale_time)
@@ -184,6 +244,7 @@ def test_history_from_another_proxy_is_rejected():
         {"max_history_per_stage": 0},
         {"max_latency_ms": 0},
         {"freshness_half_life_seconds": 0},
+        {"latency_half_life_seconds": 0},
         {"reliability_weight": 0.5},
         {"ineligible_score_cap": 101},
         {"expected_country": "DEU"},
