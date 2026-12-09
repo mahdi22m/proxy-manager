@@ -470,3 +470,86 @@ def test_probe_rejects_control_characters_in_chunk_trailer():
 
     with pytest.raises(ValueError, match="control character"):
         probe(FakeProxy())
+
+
+def test_probe_rejects_whitespace_before_header_colon():
+    response = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Length : 7\r\n"
+        b"\r\n"
+        b"8.8.8.8"
+    )
+    probe, _, _, _, _ = make_probe(response)
+
+    with pytest.raises(ValueError, match="header"):
+        probe(FakeProxy())
+
+
+def test_probe_rejects_control_characters_in_header_value():
+    response = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"X-Test: bad\x01value\r\n"
+        b"Content-Length: 7\r\n"
+        b"\r\n"
+        b"8.8.8.8"
+    )
+    probe, _, _, _, _ = make_probe(response)
+
+    with pytest.raises(ValueError, match="control character"):
+        probe(FakeProxy())
+
+
+def test_probe_rejects_invalid_header_name_characters():
+    response = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Bad@Name: value\r\n"
+        b"Content-Length: 7\r\n"
+        b"\r\n"
+        b"8.8.8.8"
+    )
+    probe, _, _, _, _ = make_probe(response)
+
+    with pytest.raises(ValueError, match="header"):
+        probe(FakeProxy())
+
+
+@pytest.mark.parametrize(
+    "extension",
+    [
+        b";",
+        b";=value",
+        b";name=",
+        b";bad name=value",
+        b';name="unterminated',
+        b';name="value"extra',
+    ],
+)
+def test_probe_rejects_malformed_chunk_extensions(extension):
+    response = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Transfer-Encoding: chunked\r\n"
+        b"\r\n"
+        b"7" + extension + b"\r\n"
+        b"8.8.8.8\r\n"
+        b"0\r\n"
+        b"\r\n"
+    )
+    probe, _, _, _, _ = make_probe(response)
+
+    with pytest.raises(ValueError, match="chunk"):
+        probe(FakeProxy())
+
+
+def test_probe_accepts_valid_chunk_extensions():
+    response = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Transfer-Encoding: chunked\r\n"
+        b"\r\n"
+        b'7;name=value;quoted="hello world"\r\n'
+        b"8.8.8.8\r\n"
+        b"0;finished=yes\r\n"
+        b"\r\n"
+    )
+    probe, _, _, _, _ = make_probe(response)
+
+    assert probe(FakeProxy()) == "8.8.8.8"
